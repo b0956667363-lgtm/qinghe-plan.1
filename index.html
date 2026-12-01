@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>青禾任務提醒</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:#f4f6f3;color:#222;font-size:16px;padding-bottom:84px}
+  header{background:#2E7D32;color:#fff;padding:14px 16px;position:sticky;top:0;z-index:2}
+  header h1{margin:0;font-size:18px}
+  header p{margin:4px 0 0;font-size:13px;opacity:.9}
+  main{padding:12px}
+  .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .card.overdue{border:2px solid #c62828}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .title{font-weight:700;margin:6px 0}
+  .meta{font-size:13px;color:#666;line-height:1.7}
+  .tag{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;background:#eceff1;color:#455a64;white-space:nowrap}
+  .tag.s進行中{background:#e3f2fd;color:#1565c0}
+  .tag.s已完成{background:#e8f5e9;color:#2e7d32}
+  .tag.s延誤{background:#fff3e0;color:#e65100}
+  .tag.late{background:#c62828;color:#fff}
+  .bar{height:8px;background:#e0e0e0;border-radius:4px;overflow:hidden;margin:8px 0}
+  .bar i{display:block;height:100%;background:#2E7D32}
+  button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:#2E7D32;color:#fff;cursor:pointer}
+  button.line{background:#fff;color:#2E7D32;border:1.5px solid #2E7D32}
+  button:disabled{opacity:.4}
+  .actions{display:flex;gap:8px;margin-top:10px}
+  .actions button{flex:1}
+  label{display:block;font-size:13px;color:#555;margin:12px 0 4px}
+  select,input,textarea{width:100%;font:inherit;padding:10px;border:1px solid #ccc;border-radius:10px;background:#fff}
+  h2{font-size:15px;margin:18px 4px 8px;color:#1B5E20}
+  .person{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;background:#fff;color:#222;border:2px solid #e0e0e0;margin-bottom:8px}
+  .person.sel{border-color:#2E7D32;background:#f1f8e9}
+  .counts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .counts div{background:#fff;border-radius:10px;padding:10px 4px;text-align:center;font-size:12px;color:#666}
+  .counts b{display:block;font-size:22px;color:#222}
+  .msg{text-align:center;color:#666;padding:36px 12px;line-height:1.8}
+  nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #ddd;padding-bottom:env(safe-area-inset-bottom);z-index:3}
+  nav button{flex:1;background:none;color:#777;border-radius:0;padding:14px 2px;font-size:13px}
+  nav button.on{color:#2E7D32;font-weight:700;box-shadow:inset 0 3px 0 #2E7D32}
+  #toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;display:none;z-index:4;max-width:90%}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="pageTitle">青禾任務提醒</h1>
+  <p id="who">青禾食品 2027 年度工作計畫</p>
+</header>
+<main id="main"><div class="msg">載入中…</div></main>
+<nav id="nav">
+  <button data-view="tasks">我的任務</button>
+  <button data-view="report">回報進度</button>
+  <button data-view="overview">進度總覽</button>
+  <button data-view="bind">綁定身分</button>
+</nav>
+<div id="toast"></div>
+
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+var LIFF_ID = '2012897190-UyIZzpk3';
+var API_URL = 'https://script.google.com/macros/s/AKfycbyGp1jbVJqSOGop3Dtq2_SWcOWpocC_TVrkydYLJY-61GFUoTYWpWQvwnGGgmwAQMTTCg/exec';
+var TITLES = { tasks: '我的任務', report: '回報進度', overview: '進度總覽', bind: '綁定身分' };
+var state = { view: 'tasks', seq: 0, user: null, tasks: [], reportId: '' };
+
+var $main = document.getElementById('main');
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function toast(text) {
+  var t = document.getElementById('toast');
+  t.textContent = text;
+  t.style.display = 'block';
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(function () { t.style.display = 'none'; }, 2800);
+}
+
+function message(html) {
+  $main.innerHTML = '<div class="msg">' + html + '</div>';
+}
+
+function relogin() {
+  if (sessionStorage.getItem('relogin')) {
+    message('登入已過期。<br>請關閉這個畫面，再從選單開啟一次。');
+    return;
+  }
+  sessionStorage.setItem('relogin', '1');
+  liff.logout();
+  if (liff.isInClient()) location.reload();
+  else liff.login({ redirectUri: location.href });
+}
+
+async function api(action, params) {
+  var query = new URLSearchParams(Object.assign({ action: action, idToken: liff.getIDToken() || '' }, params || {}));
+  var res = await fetch(API_URL + '?' + query.toString());
+  var body = await res.json();
+  if (!body.ok) {
+    var err = new Error(body.message || '系統發生錯誤');
+    err.code = body.error;
+    throw err;
+  }
+  sessionStorage.removeItem('relogin');
+  return body.data;
+}
+
+function setUser(user) {
+  state.user = user;
+  document.getElementById('who').textContent = user
+    ? user.name + '｜' + user.title + '｜' + user.dept + (user.isAdmin ? '（管理者）' : '')
+    : '青禾食品 2027 年度工作計畫';
+}
+
+async function go(view) {
+  if (!TITLES[view]) view = 'tasks';
+  state.view = view;
+  var seq = ++state.seq;
+  document.getElementById('pageTitle').textContent = TITLES[view];
+  document.querySelectorAll('#nav button').forEach(function (b) {
+    b.classList.toggle('on', b.dataset.view === view);
+  });
+  window.scrollTo(0, 0);
+  message('載入中…');
+  try {
+    if (view === 'bind') {
+      var names = await api('names');
+      if (seq === state.seq) renderBind(names.people);
+      return;
+    }
+    var me = await api('me');
+    if (seq !== state.seq) return;
+    setUser(me.user);
+    state.tasks = me.tasks.sort(function (a, b) {
+      return (b.mine - a.mine) || a.end.localeCompare(b.end) || a.id.localeCompare(b.id);
+    });
+    if (view === 'tasks') return renderTasks();
+    if (view === 'report') return renderReport();
+    if (!me.user.isAdmin) return message('此畫面限管理者查看');
+    var data = await api('overview');
+    if (seq === state.seq) renderOverview(data);
+  } catch (e) {
+    if (seq !== state.seq) return;
+    handleError(e);
+  }
+}
+
+function handleError(e) {
+  if (e.code === 'auth') return relogin();
+  if (e.code === 'unbound') {
+    setUser(null);
+    return message('您還沒有綁定身分。<br>第一次使用請先選擇自己的名字。<br><br><button onclick="go(\'bind\')">前往綁定身分</button>');
+  }
+  message(esc(e.code ? e.message : '連線失敗，請稍後再試') +
+    '<br><br><button class="line" onclick="go(state.view)">重新整理</button>');
+}
+
+function statusTags(t) {
+  return '<span><span class="tag s' + esc(t.status) + '">' + esc(t.status) + '</span>' +
+    (t.overdueDays ? ' <span class="tag late">逾期 ' + t.overdueDays + ' 天</span>' : '') + '</span>';
+}
+
+function bar(p) {
+  return '<div class="bar"><i style="width:' + Math.max(0, Math.min(100, p)) + '%"></i></div>';
+}
+
+/* ---------- 我的任務 ---------- */
+function renderTasks() {
+  if (!state.tasks.length) return message('目前沒有指派給您的任務。');
+  $main.innerHTML = state.tasks.map(function (t) {
+    return '<div class="card' + (t.overdueDays ? ' overdue' : '') + '">' +
+      '<div class="row"><span class="meta">' + esc(t.id) + '｜' + esc(t.goal + ' ' + t.goalName) + '</span>' + statusTags(t) + '</div>' +
+      '<div class="title">' + esc(t.name) + '</div>' +
+      '<div class="meta">' + (state.user.isAdmin ? '負責人：' + esc(t.owner) + '<br>' : '') +
+        '開始日：' + esc(t.start) + '　截止日：' + esc(t.end) + '<br>交付成果：' + esc(t.deliverable) + '</div>' +
+      bar(t.progress) + '<div class="meta">完成度 ' + t.progress + '%</div>' +
+      '<div class="actions">' +
+        '<button class="line" ' + (t.status === '進行中' ? 'disabled' : '') + ' onclick="setStatus(this,\'' + esc(t.id) + '\',\'進行中\')">進行中</button>' +
+        '<button ' + (t.status === '已完成' ? 'disabled' : '') + ' onclick="setStatus(this,\'' + esc(t.id) + '\',\'已完成\')">已完成</button>' +
+      '</div></div>';
+  }).join('');
+}
+
+function findTask(id) {
+  return state.tasks.filter(function (t) { return t.id === id; })[0];
+}
+
+function confirmOthers(t) {
+  return t.mine || window.confirm('這是 ' + t.owner + ' 的任務，確定要代為修改嗎？');
+}
+
+function replaceTask(task) {
+  state.tasks = state.tasks.map(function (t) { return t.id === task.id ? task : t; });
+}
+
+async function setStatus(btn, id, status) {
+  var t = findTask(id);
+  if (!confirmOthers(t)) return;
+  btn.disabled = true;
+  try {
+    var r = await api('update', { taskId: id, status: status });
+    replaceTask(r.task);
+    if (state.view === 'tasks') renderTasks();
+    toast(id + ' 已改為「' + status + '」');
+  } catch (e) {
+    btn.disabled = false;
+    if (e.code === 'auth') return relogin();
+    toast(e.code ? e.message : '連線失敗，請再試一次');
+  }
+}
+
+/* ---------- 回報進度 ---------- */
+function renderReport() {
+  if (!state.tasks.length) return message('目前沒有可回報的任務。');
+  if (!findTask(state.reportId)) state.reportId = state.tasks[0].id;
+  $main.innerHTML = '<div class="card">' +
+    '<label for="task">選擇任務</label><select id="task">' +
+    state.tasks.map(function (t) {
+      return '<option value="' + esc(t.id) + '"' + (t.id === state.reportId ? ' selected' : '') + '>' +
+        esc(t.id + ' ' + t.name + (state.user.isAdmin ? '（' + t.owner + '）' : '')) + '</option>';
+    }).join('') + '</select>' +
+    '<div id="detail"></div>' +
+    '<label for="progress">完成度 %（0～100 的整數）</label><input id="progress" type="number" inputmode="numeric" min="0" max="100" step="1">' +
+    '<label for="note">一句備註</label><textarea id="note" rows="2" maxlength="200" placeholder="例如：已完成初稿，下週送審"></textarea>' +
+    '<div class="actions"><button id="send">送出回報</button></div></div>';
+  document.getElementById('task').onchange = function () { state.reportId = this.value; showDetail(); };
+  document.getElementById('send').onclick = sendReport;
+  showDetail();
+}
+
+function showDetail() {
+  var t = findTask(state.reportId);
+  document.getElementById('detail').innerHTML =
+    '<div class="title">' + esc(t.name) + '</div>' +
+    '<div class="row"><span class="meta">截止日：' + esc(t.end) + '</span>' + statusTags(t) + '</div>' +
+    bar(t.progress) +
+    '<div class="meta">目前完成度：' + t.progress + '%<br>上次備註：' + esc(t.note || '（無）') +
+    '<br>上次回報時間：' + esc(t.updated || '（尚未回報）') + '</div>';
+  document.getElementById('progress').value = t.progress;
+  document.getElementById('note').value = '';
+}
+
+async function sendReport() {
+  var t = findTask(state.reportId);
+  var progress = document.getElementById('progress').value.trim();
+  if (!/^\d{1,3}$/.test(progress) || Number(progress) > 100) return toast('完成度請填 0～100 的整數');
+  if (!confirmOthers(t)) return;
+  var btn = document.getElementById('send');
+  btn.disabled = true;
+  btn.textContent = '送出中…';
+  try {
+    var r = await api('update', { taskId: t.id, progress: progress, note: document.getElementById('note').value.trim() });
+    replaceTask(r.task);
+    if (state.view === 'report') renderReport();
+    toast('已回報 ' + t.id + '：' + r.task.progress + '%（' + r.task.status + '）');
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = '送出回報';
+    if (e.code === 'auth') return relogin();
+    toast(e.code ? e.message : '連線失敗，請再試一次');
+  }
+}
+
+/* ---------- 進度總覽 ---------- */
+function brief(t, extra) {
+  return '<div class="card' + (t.overdueDays ? ' overdue' : '') + '">' +
+    '<div class="row"><span class="meta">' + esc(t.id) + '｜' + esc(t.owner) + '</span>' + statusTags(t) + '</div>' +
+    '<div class="title">' + esc(t.name) + '</div>' + extra + '</div>';
+}
+
+function renderOverview(d) {
+  var html = '<h2>各目標平均完成度</h2><div class="card">' + d.goals.map(function (g) {
+    return '<div class="row"><span>' + esc(g.goal + ' ' + g.name) + '</span><b>' + g.avg + '%</b></div>' + bar(g.avg);
+  }).join('') + '</div>';
+
+  html += '<h2>各狀態任務數</h2><div class="counts">' + Object.keys(d.counts).map(function (k) {
+    return '<div><b>' + d.counts[k] + '</b>' + esc(k) + '</div>';
+  }).join('') + '</div>';
+
+  html += '<h2>逾期清單（' + d.overdue.length + '）</h2>' + (d.overdue.length ? d.overdue.map(function (t) {
+    return brief(t, '<div class="meta">截止日 ' + esc(t.end) + '</div>');
+  }).join('') : '<div class="card meta">沒有逾期任務</div>');
+
+  html += '<h2>本週到期（' + d.dueThisWeek.length + '）</h2>' + (d.dueThisWeek.length ? d.dueThisWeek.map(function (t) {
+    return brief(t, '<div class="meta">截止日 ' + esc(t.end) + '｜完成度 ' + t.progress + '%</div>');
+  }).join('') : '<div class="card meta">本週沒有到期任務</div>');
+
+  html += '<h2>未綁定人員（' + d.unbound.length + '）</h2><div class="card meta">' + (d.unbound.length
+    ? d.unbound.map(function (p) { return esc(p.name + '（' + p.title + '）'); }).join('<br>')
+    : '全部都已綁定') + '</div>';
+
+  html += '<h2>全部任務</h2>' + d.tasks.map(function (t) {
+    return brief(t, bar(t.progress) + '<div class="meta">完成度 ' + t.progress + '%<br>最新備註：' + esc(t.note || '（無）') + '</div>');
+  }).join('');
+
+  $main.innerHTML = html;
+}
+
+/* ---------- 綁定身分 ---------- */
+function renderBind(people) {
+  var mine = people.filter(function (p) { return p.mine; })[0];
+  if (!mine) setUser(null);
+  var selected = '';
+  $main.innerHTML = '<div class="card meta">' + (mine
+      ? '您目前綁定的身分：<b>' + esc(mine.name) + '</b>（' + esc(mine.title) + '｜' + esc(mine.dept) + '）<br>選錯身分請聯絡試算表維護者。'
+      : '請點選自己的名字，再按「確認綁定」。<br>已被綁定的名字無法再選。') + '</div>' +
+    people.map(function (p) {
+      var taken = p.bound && !p.mine;
+      return '<button class="person' + (p.mine ? ' sel' : '') + '" data-name="' + esc(p.name) + '"' + (taken || mine ? ' disabled' : '') + '>' +
+        '<span><b>' + esc(p.name) + '</b><br><span class="meta">' + esc(p.title) + '｜' + esc(p.dept) + '</span></span>' +
+        (p.mine ? '<span class="tag s已完成">目前綁定</span>' : taken ? '<span class="tag">已綁定</span>' : '') + '</button>';
+    }).join('') +
+    (mine ? '<div class="actions"><button onclick="go(\'tasks\')">前往我的任務</button></div>'
+          : '<div class="actions"><button id="confirm" disabled>確認綁定</button></div>');
+  if (mine) return;
+
+  var confirmBtn = document.getElementById('confirm');
+  $main.querySelectorAll('.person').forEach(function (b) {
+    b.onclick = function () {
+      selected = b.dataset.name;
+      $main.querySelectorAll('.person').forEach(function (x) { x.classList.toggle('sel', x === b); });
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '確認綁定：' + selected;
+    };
+  });
+  confirmBtn.onclick = async function () {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '綁定中…';
+    try {
+      var r = await api('bind', { name: selected });
+      toast('已綁定：' + r.name + (r.isAdmin ? '（管理者）' : ''));
+      go('tasks');
+    } catch (e) {
+      if (e.code === 'auth') return relogin();
+      toast(e.code ? e.message : '連線失敗，請再試一次');
+      setTimeout(function () { go('bind'); }, 1500);
+    }
+  };
+}
+
+/* ---------- 啟動 ---------- */
+document.querySelectorAll('#nav button').forEach(function (b) {
+  b.onclick = function () { go(b.dataset.view); };
+});
+
+liff.init({ liffId: LIFF_ID }).then(function () {
+  if (!liff.isLoggedIn()) {
+    liff.login({ redirectUri: location.href });
+    return;
+  }
+  go(new URLSearchParams(location.search).get('view') || 'tasks');
+}).catch(function (e) {
+  message('無法啟動 LINE 畫面，請從 LINE 選單開啟。<br><span class="meta">' + esc(e && e.message) + '</span>');
+});
+</script>
+</body>
+</html>
